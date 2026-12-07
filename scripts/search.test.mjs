@@ -1,0 +1,101 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import MiniSearch from 'minisearch'
+import { cjkTokenize } from '../docs/.vitepress/search-tokenize.js'
+import { splitIntoSections } from '../docs/.vitepress/search-sections.js'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const postFile = path.join(here, '../docs/posts/linux-ssh-notes.md')
+
+function buildIndex(documents, options = {}) {
+  const index = new MiniSearch({
+    fields: ['title', 'titles', 'text'],
+    storeFields: ['title', 'titles'],
+    ...options
+  })
+  documents.forEach((doc, position) => index.add({ id: String(position), ...doc }))
+  return index
+}
+
+test('分词：拉丁单词转小写，中文切单字与双字', () => {
+  assert.deepEqual(cjkTokenize('SSH 远程登录'), ['ssh', '远', '远程', '程', '程登', '登', '登录', '录'])
+  assert.deepEqual(cjkTokenize('pandas'), ['pandas'])
+  assert.deepEqual(cjkTokenize('数据清洗'), ['数', '数据', '据', '据清', '清', '清洗', '洗'])
+  assert.deepEqual(cjkTokenize('Web安全、Linux'), ['web', '安', '安全', '全', 'linux'])
+  assert.deepEqual(cjkTokenize(''), [])
+  assert.deepEqual(cjkTokenize(null), [])
+})
+
+test('分词函数可被序列化后独立执行（VitePress 会把它送到浏览器）', () => {
+  const revived = new Function(`return ${cjkTokenize.toString()}`)()
+  assert.equal(typeof revived, 'function')
+  assert.deepEqual(revived('数据清洗 pandas'), cjkTokenize('数据清洗 pandas'))
+})
+
+test('中文子串能被搜到（默认分词器做不到）', () => {
+  const documents = [
+    { title: '数据挖掘第一步', titles: [], text: '用 pandas 处理缺失值和重复值' },
+    { title: 'Linux 远程登录', titles: [], text: 'ssh 用户名@服务器地址' }
+  ]
+  const custom = buildIndex(documents, { tokenize: cjkTokenize })
+  const fallback = buildIndex(documents)
+
+  assert.equal(custom.search('缺失值').length, 1)
+  assert.equal(custom.search('服务器').length, 1)
+  assert.equal(fallback.search('缺失值').length, 0)
+  assert.equal(fallback.search('服务器').length, 0)
+})
+
+test('多关键词按 AND 组合，避免噪声', () => {
+  const index = buildIndex([
+    { title: '数据清洗', titles: [], text: 'pandas 处理缺失值' },
+    { title: 'SSH 排错', titles: [], text: 'ssh 连接超时怎么排查' }
+  ], { tokenize: cjkTokenize })
+
+  assert.equal(index.search('缺失值', { combineWith: 'AND' }).length, 1)
+  assert.equal(index.search('pandas 缺失值', { combineWith: 'AND' }).length, 1)
+  assert.equal(index.search('pandas 超时', { combineWith: 'AND' }).length, 0)
+})
+
+test('分节：补上正文开头、标签与摘要', () => {
+  // 与 VitePress 真实渲染结果一致：标题文字在锚点之前，锚点里是零宽字符
+  const html = [
+    '<p>开头这段话在第一个标题之前。</p>',
+    '<h1 id="title" tabindex="-1">标题<a class="header-anchor" href="#title">&#8203;</a></h1>',
+    '<p>正文内容。</p>',
+    '<h2 id="part" tabindex="-1">小节<a class="header-anchor" href="#part">&#8203;</a></h2>',
+    '<p>小节内容。</p>'
+  ].join('')
+  const sections = [...splitIntoSections(postFile, html)]
+
+  assert.equal(sections.length, 3)
+  assert.deepEqual(sections[0], {
+    anchor: '',
+    titles: ['Linux 远程登录与 SSH：几条省时间的命令'],
+    text: sections[0].text
+  })
+  assert.match(sections[0].text, /开头这段话/)
+  assert.match(sections[0].text, /SSH/)
+  assert.match(sections[0].text, /常用的 SSH 命令清单/)
+  assert.deepEqual(sections[1].titles, ['标题'])
+  assert.equal(sections[1].anchor, 'title')
+  assert.deepEqual(sections[2].titles, ['标题', '小节'])
+  assert.equal(sections[2].anchor, 'part')
+})
+
+test('分节：没有标题的页面也能进索引，且不产出空片段', () => {
+  const sections = [...splitIntoSections(postFile, '<p>只有一段话，没有任何标题。</p>')]
+  assert.equal(sections.length, 1)
+  assert.equal(sections[0].anchor, '')
+  assert.match(sections[0].text, /只有一段话/)
+
+  for (const section of [...splitIntoSections(postFile, '<h1 id="t" tabindex="-1">标题<a class="header-anchor" href="#t">&#8203;</a></h1><p>内容</p>')]) {
+    assert.ok(section.text || section.titles.length, '不能产出既无正文也无标题的片段')
+  }
+})
+
+test('分节：渲染结果为空（search: false）时整页跳过', () => {
+  assert.deepEqual([...splitIntoSections(postFile, '')], [])
+})

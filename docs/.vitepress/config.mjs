@@ -1,4 +1,35 @@
 import { defineConfig } from 'vitepress'
+import { cjkTokenize } from './search-tokenize.js'
+import { splitIntoSections } from './search-sections.js'
+
+const SITE_ORIGIN = 'https://blog.myxbw.cn'
+const SITE_TITLE = 'myxbw 的博客'
+const SITE_DESCRIPTION = '记录 Web 安全、Linux、数据挖掘，以及一个普通学生的折腾过程。'
+const AUTHOR_NAME = 'myxbw'
+const DEFAULT_OG_IMAGE = '/og-default.png'
+
+/** 'posts/index.md' → '/posts/'，'posts/hello-blog.md' → '/posts/hello-blog'（配合 cleanUrls） */
+function pagePath(relativePath) {
+  let path = '/' + String(relativePath || '').replace(/\.md$/, '')
+  if (path.endsWith('/index')) path = path.slice(0, -'index'.length)
+  if (path === '/index') path = '/'
+  return path
+}
+
+function absoluteUrl(value) {
+  const url = String(value || DEFAULT_OG_IMAGE)
+  if (/^https?:\/\//.test(url)) return url
+  return SITE_ORIGIN + (url.startsWith('/') ? url : '/' + url)
+}
+
+/** 兼容 'YYYY-MM-DD'、Date、秒级与毫秒级时间戳 */
+function toIso(value) {
+  if (value === undefined || value === null || value === '') return null
+  let input = value
+  if (typeof input === 'number') input = input > 1e12 ? input : input * 1000
+  const date = input instanceof Date ? input : new Date(input)
+  return Number.isNaN(date.getTime()) ? null : date.toISOString()
+}
 
 export default defineConfig({
   lang: 'zh-CN',
@@ -12,10 +43,8 @@ export default defineConfig({
     ['link', { rel: 'alternate', type: 'application/rss+xml', title: 'myxbw 的博客', href: '/feed.xml' }],
     ['meta', { name: 'theme-color', content: '#fbfaf7' }],
     ['meta', { name: 'author', content: 'myxbw' }],
-    ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:site_name', content: 'myxbw 的博客' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
-    ['meta', { 'http-equiv': 'X-Content-Type-Options', content: 'nosniff' }],
     ['meta', { 'http-equiv': 'Referrer-Policy', content: 'strict-origin-when-cross-origin' }]
   ],
   themeConfig: {
@@ -62,15 +91,35 @@ export default defineConfig({
     search: {
       provider: 'local',
       options: {
+        // 结果列表默认展开匹配到的正文片段
+        detailedView: true,
+        miniSearch: {
+          // 建索引与查询共用同一套中英文分词；函数会被序列化到浏览器，必须自包含
+          options: { tokenize: cjkTokenize },
+          searchOptions: {
+            combineWith: 'AND',
+            fuzzy: 0.2,
+            prefix: true,
+            boost: { title: 5, titles: 3, text: 1 }
+          },
+          // 补齐默认分节丢掉的正文开头、无标题页面，以及 frontmatter 的标签与摘要
+          _splitIntoSections: splitIntoSections
+        },
         translations: {
           button: { buttonText: '搜索', buttonAriaLabel: '搜索' },
           modal: {
+            displayDetails: '显示详细列表',
             noResultsText: '没有找到结果',
             resetButtonTitle: '清空关键词',
+            backButtonTitle: '关闭搜索',
             footer: {
               selectText: '选择',
+              selectKeyAriaLabel: '回车',
               navigateText: '切换',
-              closeText: '关闭'
+              navigateUpKeyAriaLabel: '上箭头',
+              navigateDownKeyAriaLabel: '下箭头',
+              closeText: '关闭',
+              closeKeyAriaLabel: 'Esc'
             }
           }
         }
@@ -83,5 +132,61 @@ export default defineConfig({
   },
   markdown: {
     lineNumbers: true
+  },
+  // 按页面生成分享与 SEO 元数据：og:*、canonical、文章页额外输出 JSON-LD
+  transformHead({ pageData, title, description }) {
+    const frontmatter = pageData?.frontmatter || {}
+    const relativePath = String(pageData?.relativePath || '').replace(/\\/g, '/')
+    const path = pagePath(relativePath)
+    const url = SITE_ORIGIN + path
+    const isPost = relativePath.startsWith('posts/') && frontmatter.date !== undefined
+
+    const ogTitle = String(frontmatter.title || title || SITE_TITLE)
+    const ogDescription = String(description || frontmatter.description || SITE_DESCRIPTION)
+    const ogImage = absoluteUrl(frontmatter.ogImage)
+    const published = toIso(frontmatter.date)
+    const modified = toIso(pageData?.lastUpdated)
+
+    const head = [
+      ['meta', { property: 'og:type', content: isPost ? 'article' : 'website' }],
+      ['meta', { property: 'og:title', content: ogTitle }],
+      ['meta', { property: 'og:description', content: ogDescription }],
+      ['meta', { property: 'og:url', content: url }],
+      ['meta', { property: 'og:image', content: ogImage }],
+      ['meta', { property: 'og:locale', content: 'zh_CN' }],
+      ['meta', { name: 'twitter:title', content: ogTitle }],
+      ['meta', { name: 'twitter:description', content: ogDescription }],
+      ['meta', { name: 'twitter:image', content: ogImage }],
+      ['link', { rel: 'canonical', href: url }]
+    ]
+
+    if (isPost && published) {
+      head.push(['meta', { property: 'article:published_time', content: published }])
+      if (modified) head.push(['meta', { property: 'article:modified_time', content: modified }])
+
+      const tags = Array.isArray(frontmatter.tags)
+        ? frontmatter.tags.map(String)
+        : frontmatter.tags
+          ? [String(frontmatter.tags)]
+          : []
+
+      const jsonLd = {
+        '@context': 'https://schema.org',
+        '@type': 'BlogPosting',
+        headline: ogTitle,
+        description: ogDescription,
+        datePublished: published,
+        ...(modified ? { dateModified: modified } : {}),
+        author: { '@type': 'Person', name: AUTHOR_NAME, url: SITE_ORIGIN },
+        publisher: { '@type': 'Person', name: AUTHOR_NAME, url: SITE_ORIGIN },
+        mainEntityOfPage: { '@type': 'WebPage', '@id': url },
+        image: [ogImage],
+        inLanguage: 'zh-CN',
+        ...(tags.length ? { keywords: tags.join(', ') } : {})
+      }
+      head.push(['script', { type: 'application/ld+json' }, JSON.stringify(jsonLd)])
+    }
+
+    return head
   }
 })

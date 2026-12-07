@@ -1,0 +1,18 @@
+{
+  // 规则说明：https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md
+  "config": {
+    "default": true,
+    // 中文长句不换行，行长限制没有意义
+    "MD013": false,
+    // 文章标题写在 frontmatter 里，正文另有 H1
+    "MD025": false,
+    // VitePress 自定义组件（<BlogHome />、<PostList /> 等）
+    "MD033": false,
+    // 允许用加粗短句当小标题
+    "MD036": false,
+    // 表格分隔行风格不统一（review001 为导入的长文）
+    "MD060": false
+  },
+  "globs": ["docs/**/*.md"],
+  "ignores": ["**/node_modules/**", "docs/.vitepress/dist/**", "docs/.vitepress/cache/**"]
+}
