@@ -70,28 +70,26 @@ test('分节：补上正文开头、标签与摘要', () => {
   ].join('')
   const sections = [...splitIntoSections(postFile, html)]
 
-  assert.equal(sections.length, 3)
-  assert.deepEqual(sections[0], {
-    anchor: '',
-    titles: ['Linux 远程登录与 SSH：几条省时间的命令'],
-    text: sections[0].text
-  })
+  assert.equal(sections.length, 2)
+  assert.deepEqual(sections[0].titles, ['标题'])
+  assert.equal(sections[0].anchor, 'title')
   assert.match(sections[0].text, /开头这段话/)
   assert.match(sections[0].text, /SSH/)
   assert.match(sections[0].text, /常用的 SSH 命令清单/)
-  assert.deepEqual(sections[1].titles, ['标题'])
-  assert.equal(sections[1].anchor, 'title')
-  assert.deepEqual(sections[2].titles, ['标题', '小节'])
-  assert.equal(sections[2].anchor, 'part')
+  assert.deepEqual(sections[1].titles, ['标题', '小节'])
+  assert.equal(sections[1].anchor, 'part')
+  for (const section of sections) {
+    assert.ok(section.anchor && !section.anchor.startsWith('#'), '每个片段都要带规范化后的锚点')
+  }
 })
 
-test('分节：没有标题的页面也能进索引，且不产出空片段', () => {
-  const sections = [...splitIntoSections(postFile, '<p>只有一段话，没有任何标题。</p>')]
-  assert.equal(sections.length, 1)
-  assert.equal(sections[0].anchor, '')
-  assert.match(sections[0].text, /只有一段话/)
+test('分节：没有标题的页面不进索引（无锚点 id 会让客户端取不到正文片段）', () => {
+  assert.deepEqual([...splitIntoSections(postFile, '<p>只有一段话，没有任何标题。</p>')], [])
 
-  for (const section of [...splitIntoSections(postFile, '<h1 id="t" tabindex="-1">标题<a class="header-anchor" href="#t">&#8203;</a></h1><p>内容</p>')]) {
+  const sections = [...splitIntoSections(postFile, '<h1 id="t" tabindex="-1">标题<a class="header-anchor" href="#t">&#8203;</a></h1><p>内容</p>')]
+  assert.equal(sections.length, 1)
+  for (const section of sections) {
+    assert.ok(section.anchor, '片段必须带锚点')
     assert.ok(section.text || section.titles.length, '不能产出既无正文也无标题的片段')
   }
 })
