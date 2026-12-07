@@ -1,10 +1,25 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { marked } from 'marked'
-import DOMPurify from 'dompurify'
 import { adminApi, errorText } from './api.js'
-
-marked.setOptions({ gfm: true, breaks: true })
+import {
+  BLOG_ORIGIN,
+  SNIPPET_CODEBLOCK,
+  SNIPPET_TABLE,
+  UPLOAD_LIMIT,
+  dateValue,
+  emptyForm,
+  extLabel,
+  formatDate,
+  isUploadAllowed,
+  mediaMarkdown,
+  mediaSizeLabel,
+  serialize,
+  slugFromFilename,
+  splitTags,
+  today
+} from './utils/post.js'
+import { createSnapshotStore } from './utils/snapshots.js'
+import { renderPreview } from './utils/markdown.js'
 
 const loading = ref(true)
 const health = ref(null)
@@ -36,10 +51,7 @@ const mediaBusy = ref(false)
 const mediaSearch = ref('')
 const restoreData = ref(null)
 
-const BLOG_ORIGIN = 'https://blog.myxbw.cn'
-const UPLOAD_LIMIT = 3 * 1024 * 1024
-const SNIPPET_CODEBLOCK = '```\n\n```'
-const SNIPPET_TABLE = '| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n| 内容 | 内容 | 内容 |'
+const snapshots = createSnapshotStore(typeof localStorage === 'undefined' ? null : localStorage)
 
 const currentList = computed(() => (tab.value === 'draft' ? drafts.value : posts.value))
 const filteredList = computed(() => {
@@ -49,18 +61,8 @@ const filteredList = computed(() => {
     [item.title, item.slug, (item.tags || []).join(' ')].join(' ').toLowerCase().includes(query)
   )
 })
-const tagsArray = computed(() =>
-  (active.value?.tagsText || '')
-    .split(/[,，]/)
-    .map((tag) => tag.trim())
-    .filter(Boolean)
-)
-const previewHtml = computed(() => {
-  if (!active.value?.body) return ''
-  const raw = marked.parse(active.value.body)
-  const withUploadOrigin = raw.replace(/(src|href)="\/uploads\//g, `$1="${BLOG_ORIGIN}/uploads/`)
-  return DOMPurify.sanitize(withUploadOrigin)
-})
+const tagsArray = computed(() => splitTags(active.value?.tagsText))
+const previewHtml = computed(() => renderPreview(active.value?.body))
 const isDirty = computed(() => (active.value ? serialize(active.value) !== baseline.value : false))
 const statusLabel = computed(() => (active.value?.type === 'draft' ? '草稿' : '已发布'))
 const manageItems = computed(() => {
@@ -81,111 +83,13 @@ const filteredMedia = computed(() => {
   return mediaItems.value.filter((item) => !query || item.name.toLowerCase().includes(query))
 })
 
-function serialize(value) {
-  return JSON.stringify({
-    slug: value.slug || '',
-    title: value.title || '',
-    date: value.date || '',
-    description: value.description || '',
-    tagsText: value.tagsText || '',
-    readingTime: value.readingTime || '',
-    body: value.body || ''
-  })
-}
-
-function today() {
-  return new Date().toISOString().slice(0, 10)
-}
-
-function dateValue(value) {
-  const match = String(value || '').match(/^(\d{4}-\d{2}-\d{2})/)
-  return match ? match[1] : ''
-}
-
-function randomSlug() {
-  const suffix = Math.random().toString(36).slice(2, 6)
-  return `${today().replace(/-/g, '')}-${suffix}`
-}
-
-function emptyForm(overrides = {}) {
-  return {
-    slug: randomSlug(),
-    type: 'draft',
-    isNew: true,
-    title: '',
-    date: today(),
-    description: '',
-    tagsText: '',
-    readingTime: '',
-    body: '',
-    ...overrides
-  }
-}
-
-const AUTOSAVE_KEY = 'myxbw-admin:autosave:v1'
 let autosaveTimer = null
-
-function readSnapshots() {
-  try {
-    return JSON.parse(localStorage.getItem(AUTOSAVE_KEY) || '{}') || {}
-  } catch {
-    return {}
-  }
-}
-
-function writeSnapshots(map) {
-  try {
-    localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(map))
-  } catch {
-    // 存储满了或被禁用时静默放弃，不影响编辑
-  }
-}
-
-function snapshotKey(value) {
-  if (!value) return ''
-  if (value.isNew) return 'new'
-  return `${value.type || 'draft'}:${value.slug}`
-}
-
-function snapshotFields(value) {
-  return {
-    title: value.title || '',
-    date: value.date || '',
-    description: value.description || '',
-    tagsText: value.tagsText || '',
-    readingTime: value.readingTime || '',
-    body: value.body || '',
-    savedAt: Date.now()
-  }
-}
-
-function snapshotMatches(value, snap) {
-  if (!snap) return true
-  return snap.title === (value.title || '') &&
-    snap.date === (value.date || '') &&
-    snap.description === (value.description || '') &&
-    snap.tagsText === (value.tagsText || '') &&
-    snap.readingTime === (value.readingTime || '') &&
-    snap.body === (value.body || '')
-}
-
-function clearSnapshotsFor(slug) {
-  const map = readSnapshots()
-  let changed = false
-  for (const key of [`draft:${slug}`, `post:${slug}`, 'new']) {
-    if (map[key]) {
-      delete map[key]
-      changed = true
-    }
-  }
-  if (changed) writeSnapshots(map)
-}
 
 function checkRestore(value) {
   restoreData.value = null
   if (!value) return
-  const snap = readSnapshots()[snapshotKey(value)]
-  if (snap && (snap.body || snap.title) && !snapshotMatches(value, snap)) {
+  const snap = snapshots.find(value)
+  if (snap && (snap.body || snap.title) && !snapshots.matches(value, snap)) {
     restoreData.value = snap
   }
 }
@@ -207,9 +111,7 @@ function discardRestore() {
   const value = active.value
   restoreData.value = null
   if (!value) return
-  const map = readSnapshots()
-  delete map[snapshotKey(value)]
-  writeSnapshots(map)
+  snapshots.remove(value)
 }
 
 function scheduleAutosave() {
@@ -218,9 +120,9 @@ function scheduleAutosave() {
   if (autosaveTimer) clearTimeout(autosaveTimer)
   autosaveTimer = setTimeout(() => {
     if (!active.value || !isDirty.value || view.value !== 'editor') return
-    const map = readSnapshots()
-    map[snapshotKey(active.value)] = snapshotFields(active.value)
-    writeSnapshots(map)
+    const map = snapshots.read()
+    map[snapshots.keyFor(active.value)] = snapshots.fieldsFor(active.value)
+    snapshots.write(map)
   }, 800)
 }
 
@@ -246,10 +148,6 @@ function newPost() {
   tab.value = 'draft'
   setActive(emptyForm())
   sidebarOpen.value = false
-}
-
-function formatDate(value) {
-  return value ? String(value).replaceAll('-', '.') : ''
 }
 
 function resetMessages() {
@@ -428,16 +326,6 @@ function handleGlobalKeydown(event) {
   }
 }
 
-function slugFromFilename(name) {
-  const slug = String(name || '')
-    .replace(/\.md$/i, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 80)
-  return /^[a-z0-9][a-z0-9-]{1,80}$/.test(slug) ? slug : randomSlug()
-}
-
 async function importMarkdownFile(file) {
   importing.value = true
   try {
@@ -459,11 +347,6 @@ async function importMarkdownFile(file) {
   } finally {
     importing.value = false
   }
-}
-
-function isUploadAllowed(file) {
-  const name = String(file?.name || '')
-  return /\.(png|jpe?g|gif|webp|avif|pdf|txt|md|zip)$/i.test(name) || /^image\//.test(file?.type || '')
 }
 
 async function compressImage(file) {
@@ -567,7 +450,7 @@ async function saveDraft() {
   saving.value = true
   try {
     await run(() => adminApi.save(payloadFor('draft')), '草稿已保存到私有仓库。')
-    clearSnapshotsFor(active.value.slug)
+    snapshots.clearFor(active.value.slug)
     active.value.type = 'draft'
     active.value.isNew = false
     baseline.value = serialize(active.value)
@@ -592,7 +475,7 @@ async function publish() {
         return adminApi.publish(active.value.slug)
       }, '已发布，Vercel 正在构建，约 1 分钟上线。')
     }
-    clearSnapshotsFor(active.value.slug)
+    snapshots.clearFor(active.value.slug)
     active.value.type = 'post'
     active.value.isNew = false
     baseline.value = serialize(active.value)
@@ -610,6 +493,7 @@ async function deleteDraft() {
   deleting.value = true
   try {
     await run(() => adminApi.remove('draft', active.value.slug), '草稿已删除。')
+    snapshots.clearFor(active.value.slug)
     active.value = null
     baseline.value = ''
     await loadAll()
@@ -652,22 +536,6 @@ async function loadMedia() {
 
 function mediaThumb(item) {
   return `${BLOG_ORIGIN}${item.url}`
-}
-
-function mediaSizeLabel(size) {
-  if (!size) return '—'
-  if (size >= 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`
-  return `${Math.max(1, Math.round(size / 1024))} KB`
-}
-
-function extLabel(name) {
-  const match = String(name || '').match(/\.([A-Za-z0-9]+)$/)
-  return match ? match[1].toUpperCase() : 'FILE'
-}
-
-function mediaMarkdown(item) {
-  const base = String(item.name).replace(/\.[^.]+$/, '').replace(/[\[\]]/g, '-') || 'file'
-  return item.kind === 'image' ? `![${base}](${item.url})` : `[${base}](${item.url})`
 }
 
 async function copyText(text, okMessage) {
@@ -753,6 +621,7 @@ async function deleteManaged(item) {
   manageBusy.value = true
   try {
     await run(() => adminApi.remove(item.type, item.slug), `${label}已删除。`)
+    snapshots.clearFor(item.slug)
     if (active.value?.slug === item.slug && active.value?.type === item.type) {
       active.value = null
       baseline.value = ''
