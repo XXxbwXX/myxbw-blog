@@ -28,7 +28,7 @@ test('分词：拉丁单词转小写，中文切单字与双字', () => {
   assert.deepEqual(cjkTokenize(null), [])
 })
 
-test('分词函数可被序列化后独立执行（VitePress 会把它送到浏览器）', () => {
+test('分词函数自包含：不依赖外部变量，单独执行结果一致', () => {
   const revived = new Function(`return ${cjkTokenize.toString()}`)()
   assert.equal(typeof revived, 'function')
   assert.deepEqual(revived('数据清洗 pandas'), cjkTokenize('数据清洗 pandas'))
@@ -94,6 +94,35 @@ test('分节：没有标题的页面也能进索引，且不产出空片段', ()
   for (const section of [...splitIntoSections(postFile, '<h1 id="t" tabindex="-1">标题<a class="header-anchor" href="#t">&#8203;</a></h1><p>内容</p>')]) {
     assert.ok(section.text || section.titles.length, '不能产出既无正文也无标题的片段')
   }
+})
+
+test('themeConfig 里不能出现会被序列化的函数（否则 CSP 禁 unsafe-eval 会让整页脚本挂掉）', async () => {
+  const { default: config } = await import('../docs/.vitepress/config.mjs')
+  const themeConfig = config.themeConfig
+  const serializedFunctions = []
+  const walk = (value, path) => {
+    if (typeof value === 'function') {
+      serializedFunctions.push(path)
+      return
+    }
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => walk(item, path + '[' + index + ']'))
+      return
+    }
+    if (value && typeof value === 'object') {
+      // 与 VitePress 的 serializeFunctions 一致：以下划线开头的键会被跳过
+      for (const key of Object.keys(value)) {
+        if (key.startsWith('_')) continue
+        walk(value[key], path + '.' + key)
+      }
+    }
+  }
+  walk(themeConfig, 'themeConfig')
+  assert.deepEqual(serializedFunctions, [])
+
+  const miniSearch = themeConfig.search.options.miniSearch
+  assert.equal(Object.keys(miniSearch).includes('options'), false, 'options 必须是不可枚举属性')
+  assert.equal(typeof miniSearch.options.tokenize, 'function', '服务端建索引仍然要能读到分词函数')
 })
 
 test('分节：渲染结果为空（search: false）时整页跳过', () => {

@@ -31,6 +31,25 @@ function toIso(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString()
 }
 
+// miniSearch.options 里放的是分词函数。VitePress 会把 themeConfig 里的函数用 new Function
+// 还原到浏览器，而站点 CSP 禁止 unsafe-eval：只要函数被序列化，整页脚本就会挂掉。
+// 所以把 options 定义成不可枚举属性——服务端建索引直接读得到，序列化时被 Object.keys 跳过；
+// 浏览器端由 theme/index.js 的 enhanceApp 挂上同一个函数。
+const searchMiniSearch = Object.defineProperty(
+  {
+    searchOptions: {
+      combineWith: 'AND',
+      fuzzy: 0.2,
+      prefix: true,
+      boost: { title: 5, titles: 3, text: 1 }
+    },
+    // 补齐默认分节丢掉的正文开头、无标题页面，以及 frontmatter 的标签与摘要
+    _splitIntoSections: splitIntoSections
+  },
+  'options',
+  { value: { tokenize: cjkTokenize }, enumerable: false }
+)
+
 export default defineConfig({
   lang: 'zh-CN',
   title: 'myxbw 的博客',
@@ -93,18 +112,7 @@ export default defineConfig({
       options: {
         // 结果列表默认展开匹配到的正文片段
         detailedView: true,
-        miniSearch: {
-          // 建索引与查询共用同一套中英文分词；函数会被序列化到浏览器，必须自包含
-          options: { tokenize: cjkTokenize },
-          searchOptions: {
-            combineWith: 'AND',
-            fuzzy: 0.2,
-            prefix: true,
-            boost: { title: 5, titles: 3, text: 1 }
-          },
-          // 补齐默认分节丢掉的正文开头、无标题页面，以及 frontmatter 的标签与摘要
-          _splitIntoSections: splitIntoSections
-        },
+        miniSearch: searchMiniSearch,
         translations: {
           button: { buttonText: '搜索', buttonAriaLabel: '搜索' },
           modal: {
