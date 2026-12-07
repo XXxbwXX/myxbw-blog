@@ -3,7 +3,8 @@ import { computed } from 'vue'
 import { data as posts } from '../posts.data.mjs'
 import ProfileCard from './ProfileCard.vue'
 
-const recentPosts = computed(() => posts.slice(0, 4))
+// 首页两列网格，显示 6 篇（3 行）；同日发布的文章多了以后，4 篇会把当天的文章截掉。
+const recentPosts = computed(() => posts.slice(0, 6))
 
 const tagCounts = computed(() => {
   const counts = new Map()
