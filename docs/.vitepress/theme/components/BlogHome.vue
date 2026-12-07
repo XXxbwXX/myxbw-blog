@@ -36,7 +36,11 @@ function formatDate(value) {
 
 <template>
   <div class="blog-home">
-    <ProfileCard />
+    <ProfileCard
+      :post-count="posts.length"
+      :tag-count="tagCounts.length"
+      :site-count="siteLinks.length"
+    />
 
     <section class="blog-section">
       <div class="blog-section-head">
@@ -45,7 +49,13 @@ function formatDate(value) {
       </div>
       <div class="post-grid">
         <a v-for="post in recentPosts" :key="post.url" class="post-card" :href="post.url">
-          <time class="post-card-date">{{ formatDate(post.date) }}</time>
+          <div class="post-card-meta">
+            <time class="post-card-date">{{ formatDate(post.date) }}</time>
+            <template v-if="post.readingTime">
+              <span class="post-card-dot">·</span>
+              <span>{{ post.readingTime }} 分钟</span>
+            </template>
+          </div>
           <h3>{{ post.title }}</h3>
           <p>{{ post.summary }}</p>
           <div class="post-card-tags">
@@ -55,40 +65,42 @@ function formatDate(value) {
       </div>
     </section>
 
-    <section class="blog-section">
-      <div class="blog-section-head">
-        <h2>按标签浏览</h2>
-        <a href="/tags">全部标签 →</a>
+    <section class="explore">
+      <div class="explore-col">
+        <div class="blog-section-head">
+          <h2>按标签浏览</h2>
+          <a href="/tags">全部标签 →</a>
+        </div>
+        <div class="tag-cloud">
+          <a
+            v-for="tag in topTags"
+            :key="tag.name"
+            class="tag-chip"
+            :href="`/posts/?tag=${encodeURIComponent(tag.name)}`"
+          >
+            #{{ tag.name }} <span>{{ tag.count }}</span>
+          </a>
+        </div>
       </div>
-      <div class="tag-cloud">
-        <a
-          v-for="tag in topTags"
-          :key="tag.name"
-          class="tag-chip"
-          :href="`/posts/?tag=${encodeURIComponent(tag.name)}`"
-        >
-          #{{ tag.name }} <span>{{ tag.count }}</span>
-        </a>
-      </div>
-    </section>
 
-    <section class="blog-section">
-      <div class="blog-section-head">
-        <h2>常去的地方</h2>
-        <a href="https://learn.myxbw.cn/" target="_blank" rel="noreferrer">全站导航 →</a>
-      </div>
-      <div class="site-link-grid">
-        <a
-          v-for="site in siteLinks"
-          :key="site.url"
-          class="site-link-card"
-          :href="site.url"
-          target="_blank"
-          rel="noreferrer"
-        >
-          <strong>{{ site.name }}</strong>
-          <span>{{ site.desc }}</span>
-        </a>
+      <div class="explore-col">
+        <div class="blog-section-head">
+          <h2>常去的地方</h2>
+          <a href="https://learn.myxbw.cn/" target="_blank" rel="noreferrer">全站导航 →</a>
+        </div>
+        <div class="site-link-grid">
+          <a
+            v-for="site in siteLinks"
+            :key="site.url"
+            class="site-link-card"
+            :href="site.url"
+            target="_blank"
+            rel="noreferrer"
+          >
+            <strong>{{ site.name }}</strong>
+            <span>{{ site.desc }}</span>
+          </a>
+        </div>
       </div>
     </section>
   </div>
